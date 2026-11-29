@@ -43,6 +43,11 @@ func generateCodeChallenge(verifier string) string {
 
 // AuthenticateWithViCare performs the OAuth2 Authorization Code flow with PKCE
 func AuthenticateWithViCare(username, password, clientID string) (*TokenResponse, error) {
+	// Without a password the login cannot succeed: do not send it to Viessmann.
+	if password == "" {
+		return nil, fmt.Errorf("kein Passwort für Konto %s: VICARE_EMAIL und VICARE_PASSWORD prüfen", username)
+	}
+
 	// Generate PKCE parameters
 	codeVerifier := generateCodeVerifier()
 	codeChallenge := generateCodeChallenge(codeVerifier)
