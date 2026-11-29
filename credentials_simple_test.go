@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -194,5 +196,28 @@ func TestMissingEnvWarnsOnce(t *testing.T) {
 	}
 	if n := strings.Count(buf.String(), "VICARE_PASSWORD"); n != 1 {
 		t.Errorf("warning count = %d, want 1; log: %s", n, buf.String())
+	}
+}
+
+type countingTransport struct{ calls int }
+
+func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	c.calls++
+	return nil, errors.New("no network in tests")
+}
+
+func TestLoginWithoutPasswordSendsNothing(t *testing.T) {
+	transport := &countingTransport{}
+	previous := http.DefaultTransport
+	http.DefaultTransport = transport
+	t.Cleanup(func() { http.DefaultTransport = previous })
+
+	_, err := AuthenticateWithViCare(testEmail, "", "client")
+
+	if err == nil || !strings.Contains(err.Error(), "VICARE_PASSWORD") {
+		t.Errorf("error = %v, want a hint to VICARE_PASSWORD", err)
+	}
+	if transport.calls != 0 {
+		t.Errorf("requests sent = %d, want 0", transport.calls)
 	}
 }
