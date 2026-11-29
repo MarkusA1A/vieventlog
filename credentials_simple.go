@@ -5,8 +5,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 )
 
 // SimpleStorage implements credential storage without keyring (env/file only)
@@ -57,7 +60,7 @@ func (s *SimpleStorage) SaveAccounts(store *AccountStore) error {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}
 
-	data, err := json.MarshalIndent(store, "", "  ")
+	data, err := json.MarshalIndent(redactEnvPassword(store), "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal accounts: %w", err)
 	}
@@ -71,6 +74,15 @@ func (s *SimpleStorage) SaveAccounts(store *AccountStore) error {
 }
 
 func (s *SimpleStorage) LoadAccounts() (*AccountStore, error) {
+	store, err := s.loadStoredAccounts()
+	if err != nil {
+		return nil, err
+	}
+	applyEnvPassword(store)
+	return store, nil
+}
+
+func (s *SimpleStorage) loadStoredAccounts() (*AccountStore, error) {
 	// Try file storage first - if it exists, use ONLY the file (ignore ENV)
 	configPath := getConfigPath()
 	filePath := filepath.Join(configPath, "accounts.json")
@@ -153,6 +165,57 @@ func (s *SimpleStorage) LoadAccounts() (*AccountStore, error) {
 
 	// No accounts configured
 	return &AccountStore{Accounts: make(map[string]*Account)}, nil
+}
+
+// isEnvPasswordAccount reports whether the password of this account is
+// provided by VICARE_PASSWORD and therefore must never be written to disk.
+func isEnvPasswordAccount(a *Account) bool {
+	email := strings.TrimSpace(os.Getenv("VICARE_EMAIL"))
+	return a != nil && email != "" && os.Getenv("VICARE_PASSWORD") != "" &&
+		strings.EqualFold(strings.TrimSpace(a.Email), email)
+}
+
+// redactEnvPassword returns a copy of store without the environment-provided
+// password. The original store stays unchanged.
+func redactEnvPassword(store *AccountStore) *AccountStore {
+	if store == nil {
+		return nil
+	}
+	redacted := *store
+	if store.Accounts != nil {
+		redacted.Accounts = make(map[string]*Account, len(store.Accounts))
+		for id, account := range store.Accounts {
+			if isEnvPasswordAccount(account) {
+				accountCopy := *account
+				accountCopy.Password = ""
+				account = &accountCopy
+			}
+			redacted.Accounts[id] = account
+		}
+	}
+	return &redacted
+}
+
+// missingPasswordWarned holds the account IDs already warned about, because
+// accounts are loaded on almost every request.
+var missingPasswordWarned sync.Map
+
+// applyEnvPassword fills in the password from VICARE_PASSWORD and warns once
+// per account if an account ends up without a password.
+func applyEnvPassword(store *AccountStore) {
+	for id, account := range store.Accounts {
+		if account == nil {
+			continue
+		}
+		if isEnvPasswordAccount(account) {
+			account.Password = os.Getenv("VICARE_PASSWORD")
+		}
+		if account.Password == "" {
+			if _, warned := missingPasswordWarned.LoadOrStore(id, true); !warned {
+				log.Printf("Konto %s hat kein Passwort: Variable VICARE_PASSWORD prüfen", account.Email)
+			}
+		}
+	}
 }
 
 func getConfigPath() string {
