@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - railway
   pull_request:
     branches:
       - main
@@ -22,6 +23,9 @@ jobs:
 
       - name: Install dependencies
         run: go mod download
+
+      - name: Run tests (nokeyring, as in the Docker image)
+        run: go test -tags nokeyring -v ./...
 
       - name: Build
         run: go build -v ./...
